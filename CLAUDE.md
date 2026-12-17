@@ -92,8 +92,7 @@ helpers symlinked in from `../utils/`:
   (field → property), so `NoDurabilityLossPatch` still reads
   `ModConfig.Instance.enabled` unchanged. The framework persists the value via CoreLib,
   so the mod's own code touches no `System.IO` — which Pugstorm's RoslynCSharp sandbox
-  blocks at runtime. See `docs/research/macos-crossover-wine-workaround.md` for the
-  sandbox details.
+  blocks at runtime. The sandbox's rules are in `../docs/ck/sandbox.md`.
 - **Shared editor helpers** (`../utils/CLIBuildHelper.cs`, `CLIPublishHelper.cs`,
   `LocalizationGenerator.cs`, namespace `CoreKeeperModUtils`) — `CLIBuildHelper` wraps
   `PugMod.ModBuilder.BuildMod(...)` and `CLIPublishHelper` drives the mod.io publish,
@@ -125,16 +124,17 @@ game build; the working target is `PlayerEquipment.ChangeDurabilitySystem.OnUpda
 
 ## macOS / CrossOver — critical operational rules
 
-Pugstorm's loader extracts `Scripts/` from locally built mods into
-`~/Library/Application Support/CrossOver/Bottles/Core
-Keeper/drive_c/users/crossover/AppData/Local/Temp/Pugstorm/Core
-Keeper/ModLoader/<ModName>/`, and Wine's `RemoveDirectoryRecursive` on the `\\?\C:\`
-long-path prefix fails with an unspecified IOException. The loader then reports
-"compilation failed" even though no compile has run.
+Pugstorm's loader writes every source-bearing mod — this one, CoreLib and every mod.io
+download alike — to `…/AppData/Local/Temp/Pugstorm/Core Keeper/ModLoader/<ModName>/`
+before compiling it, and first deletes what the previous launch left there. Under Wine
+that delete throws on some launches, and the throw ends the whole load pass: the mod it
+hits and every mod after it in load order do not load, with no `CompileFailed` and no
+entry among the mods that failed to load. `corekeeper-patch` Patch 1 removes the delete;
+re-apply it after every game update (`../CLAUDE.md`, Required setup). Mechanism:
+`../docs/ck/platforms.md` § What Wine breaks, and how it looks.
 
-The workaround — implemented by `utils/install-macos.sh` — routes the mod through
-mod.io's load path instead (which doesn't go through `ModLoader/`). It populates three
-locations:
+A local build is installed under a fake mod.io id by `utils/install-macos.sh`, so the
+client's mod.io loader picks it up. It populates three locations:
 
 1. `mod.io/5289/mods/9999999_1/` — extracted files (mod ID `9999999` is a fake; mod.io's
    real catalog never has it)
@@ -151,14 +151,14 @@ locations idempotently). Game start and world load do not trigger the sync. Mech
 and measurement: `../docs/ck/mod-anatomy.md` § The in-game mod menu, and when mod.io is
 contacted.
 
-CoreLib triggers the same Wine bug when its cache is fresh — its cache structure is deep
-enough to hit the failure mode reliably. As of 1.1.0 CoreLib and Mod Settings Menu are
-hard runtime dependencies (they back the in-game Enabled toggle), so they can no longer
-be parked in `disabledMods` while iterating — beware that any cache-cleaning event can
-drop CoreLib back into the compilation-failed state.
+As of 1.1.0 CoreLib and Mod Settings Menu are hard runtime dependencies (they back the
+in-game Enabled toggle), so they cannot be parked in `disabledMods` while iterating. As
+dependencies they load first, so on an unpatched game a pass that stops at CoreLib
+loads none of the three.
 
-The full background, including what was ruled out and upstream fix candidates, is in
-`docs/research/macos-crossover-wine-workaround.md`. The other research notes
+The investigation as it stood in 2026-05 is
+`docs/research/macos-crossover-wine-workaround.md`; several of its conclusions did not
+hold up, and a note at its top says which. The other research notes
 (`macos-sdk-steamworks-fix.md`, `permabreak-patch-target.md`) cover one-time fixes
 already applied; they are mostly relevant if a fresh SDK clone is set up.
 
